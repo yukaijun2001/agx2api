@@ -17,6 +17,8 @@ services:
       AGX_PUBLIC_BASE_URL: "${AGX_PUBLIC_BASE_URL:-}"
       # 每个账号的并发请求数（默认 1，网页端建议 1-2）
       AGX_ACCOUNT_CONCURRENCY: "${AGX_ACCOUNT_CONCURRENCY:-1}"
+      # 模型列表是否允许无 Key 访问（默认 true，方便 IDE 自动拉取模型）
+      AGX_PUBLIC_MODEL_LIST: "${AGX_PUBLIC_MODEL_LIST:-true}"
     restart: unless-stopped
 
 volumes:

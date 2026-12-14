@@ -221,7 +221,7 @@ curl -X POST \
   -d '{"contents":[{"role":"user","parts":[{"text":"你好"}]}]}'
 ```
 
-模型列表（`/models` 与 `/v1/models` 等价，均返回 OpenAI 风格 `data` 数组）：
+模型列表（`/models` 与 `/v1/models` 等价，均返回 OpenAI 风格 `data` 数组）。为兼容 IDE 的自动拉取，模型列表默认允许无 Key 访问；聊天等业务端点仍强制 API Key（可用 `AGX_PUBLIC_MODEL_LIST=false` 关闭）：
 
 ```bash
 curl http://SERVER_IP:10007/models -H "Authorization: Bearer agx_sk_xxx"

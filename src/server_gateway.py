@@ -87,6 +87,7 @@ def default_server_config() -> dict[str, Any]:
         "transport": "http",
         "feature_mode": "auto",
         "allow_unauth_upstream": False,
+        "public_model_list": True,
         "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
 
@@ -120,6 +121,8 @@ def load_server_config(*, create: bool = True) -> dict[str, Any]:
         cfg["public_base_url"] = os.environ["AGX_PUBLIC_BASE_URL"].strip().rstrip("/")
     if os.environ.get("AGX_ACCOUNT_CONCURRENCY", "").strip():
         cfg["per_account_concurrency"] = max(1, _env_int("AGX_ACCOUNT_CONCURRENCY", 1))
+    if os.environ.get("AGX_PUBLIC_MODEL_LIST", "").strip():
+        cfg["public_model_list"] = os.environ["AGX_PUBLIC_MODEL_LIST"].strip().lower() not in ("0", "false", "no", "off")
     if create and not path.exists():
         save_server_config(cfg)
     return cfg
@@ -390,6 +393,13 @@ class AgxServerHandler(vg.VertexGatewayRequestHandler):
             route = None
         # 模型列表不依赖账号：即使尚未导入账号，也返回内置兼容模型目录。
         model_listing = bool(route and route.get("kind") in ("list_models", "get_model"))
+        # 不少 IDE / 客户端在“拉取模型列表”阶段不会携带 Authorization。
+        # 默认仅对模型列表放行无 Key 请求；聊天等业务端点仍强制 API Key。
+        self._allow_public_model_list = bool(
+            model_listing
+            and not keys
+            and bool(self.server.server_config.get("public_model_list", True))
+        )
         handle = None
         if key_rec is not None:
             handle = self.server.pool.begin(key_rec, timeout=self.server.queue_timeout)
@@ -415,6 +425,8 @@ class AgxServerHandler(vg.VertexGatewayRequestHandler):
 
     def _check_auth(self, query_params: dict[str, list[str]], cfg: dict[str, Any]) -> None:
         """覆盖父类：改用 ApiKeyStore 的哈希校验，而不是 gateway_config 明文 keys。"""
+        if getattr(self, "_allow_public_model_list", False):
+            return
         keys = self._extract_client_api_keys(query_params)
         if not self.server.key_store.verify_any(keys):
             raise vg.VertexApiError(
