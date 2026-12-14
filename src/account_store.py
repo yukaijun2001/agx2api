@@ -476,7 +476,7 @@ class AccountPool:
         except ValueError:
             pass
 
-    def record_status(self, handle: AccountHandle, status_code: int, action: str = "") -> None:
+    def record_status(self, handle: AccountHandle, status_code: int, action: str = "", detail: str = "") -> None:
         """记录一次请求结果，供管理端观察账号健康度。"""
         directory = _account_dir(handle.account_id)
         if not directory.is_dir():
@@ -496,7 +496,7 @@ class AccountPool:
                 meta["last_error"] = f"HTTP {status_code}: 会话可能已过期，请重新导入 Cookie"
             elif status_code >= 500:
                 meta["status"] = "degraded"
-                meta["last_error"] = f"HTTP {status_code}" + (f" ({action})" if action else "")
+                meta["last_error"] = f"HTTP {status_code}" + (f" ({action})" if action else "") + (f": {detail[:300]}" if detail else "")
         _save_meta(directory, meta)
 
     def stats(self) -> dict[str, Any]:

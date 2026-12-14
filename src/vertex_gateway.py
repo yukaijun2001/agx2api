@@ -1350,6 +1350,7 @@ class VertexGatewayRequestHandler(http.server.BaseHTTPRequestHandler):
         status_code = 200
         model_label = ""
         action_label = ""
+        error_detail = ""
 
         with self.server.stats_lock:
             self.server.total_requests += 1
@@ -1533,12 +1534,14 @@ class VertexGatewayRequestHandler(http.server.BaseHTTPRequestHandler):
 
         except mb.ProtocolApiError as exc:
             status_code = exc.http_code
+            error_detail = exc.message
             try:
                 self._send_json(exc.http_code, exc.to_payload())
             except (BrokenPipeError, ConnectionResetError):
                 pass
         except VertexApiError as exc:
             status_code = exc.http_code
+            error_detail = exc.message
             proto = (route or {}).get("protocol") or "vertex"
             try:
                 if proto in ("openai", "anthropic"):
@@ -1553,6 +1556,7 @@ class VertexGatewayRequestHandler(http.server.BaseHTTPRequestHandler):
             status_code = 499
         except Exception as exc:  # noqa: BLE001
             status_code = 500
+            error_detail = str(exc)
             proto = (route or {}).get("protocol") or "vertex"
             try:
                 if proto in ("openai", "anthropic"):
@@ -1575,6 +1579,7 @@ class VertexGatewayRequestHandler(http.server.BaseHTTPRequestHandler):
                     "action": action_label,
                     "status": status_code,
                     "elapsed": round(elapsed, 2),
+                    "error": error_detail[:500],
                 })
 
     def _resolve_model_with_suffix(

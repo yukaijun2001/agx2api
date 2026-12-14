@@ -381,7 +381,7 @@ class AgxServer(vg.VertexThreadingHTTPServer):
         handle = self.pool.current()
         if handle is not None:
             status = int(entry.get("status") or 0)
-            self.pool.record_status(handle, status, str(entry.get("action") or ""))
+            self.pool.record_status(handle, status, str(entry.get("action") or ""), str(entry.get("error") or ""))
         super().record_log(entry)
 
 

@@ -508,7 +508,7 @@ def build_tool_protocol_directive(
     if not tools or not nonce or mode == "none":
         return ""
     open_tag, close_tag = make_tool_tags(nonce)
-    compact_specs = json.dumps(tools, ensure_ascii=False, separators=(",", ":"))
+    compact_specs = _tool_specs_for_prompt(tools)
     lines = [
         "[Client-Side Tool Execution Protocol]",
         "The caller provides external tools that run on the caller's local machine (NOT inside your own cloud container).",
@@ -525,6 +525,89 @@ def build_tool_protocol_directive(
         lines.append(f"5. MANDATORY FOR THIS TURN: You MUST invoke at least one available tool using {open_tag}...{close_tag}.")
     lines.append(f"Available client tools: {compact_specs}")
     return "\n".join(lines)
+
+
+def _clip_text(text: Any, limit: int) -> str:
+    value = str(text or "").strip()
+    if limit <= 0:
+        return ""
+    if len(value) <= limit:
+        return value
+    return value[: max(0, limit - 1)].rstrip() + "…"
+
+
+def _compact_json_schema(schema: Any, *, depth: int = 0, prop_desc_limit: int = 80) -> Any:
+    """把冗长的 JSON Schema 压缩成模型调用所需的精简结构（类型/属性/枚举/required）。
+
+    DSH 等智能体会附带数百个 MCP 工具、完整 descriptions 与 schema；原样 JSON 可达
+    200k tokens，Gemini 网页端会返回 BG3 code=3 的 502。这里只为参数调用保留必要信息。
+    """
+    if not isinstance(schema, dict) or depth > 4:
+        return {}
+    out: dict[str, Any] = {}
+    for key in ("type", "format"):
+        if schema.get(key):
+            out[key] = schema[key]
+    if "enum" in schema and isinstance(schema["enum"], list):
+        out["enum"] = schema["enum"][:40]
+    if "const" in schema:
+        out["const"] = schema["const"]
+    if schema.get("description"):
+        out["description"] = _clip_text(schema["description"], prop_desc_limit)
+    if isinstance(schema.get("anyOf"), list):
+        out["anyOf"] = [_compact_json_schema(x, depth=depth + 1, prop_desc_limit=prop_desc_limit) for x in schema["anyOf"][:8]]
+    if isinstance(schema.get("oneOf"), list):
+        out["oneOf"] = [_compact_json_schema(x, depth=depth + 1, prop_desc_limit=prop_desc_limit) for x in schema["oneOf"][:8]]
+    if isinstance(schema.get("allOf"), list):
+        out["allOf"] = [_compact_json_schema(x, depth=depth + 1, prop_desc_limit=prop_desc_limit) for x in schema["allOf"][:8]]
+    props = schema.get("properties")
+    if isinstance(props, dict):
+        out["properties"] = {
+            str(name): _compact_json_schema(prop, depth=depth + 1, prop_desc_limit=prop_desc_limit)
+            for name, prop in list(props.items())[:40]
+        }
+    if isinstance(schema.get("required"), list):
+        out["required"] = [str(x) for x in schema["required"][:40]]
+    if "items" in schema and isinstance(schema["items"], (dict, list)):
+        if isinstance(schema["items"], dict):
+            out["items"] = _compact_json_schema(schema["items"], depth=depth + 1, prop_desc_limit=prop_desc_limit)
+        else:
+            out["items"] = [_compact_json_schema(x, depth=depth + 1, prop_desc_limit=prop_desc_limit) for x in schema["items"][:8]]
+    return out
+
+
+def _tool_specs_for_prompt(tools: list[dict[str, Any]], max_chars: int | None = None) -> str:
+    """生成受预算约束的工具说明 JSON（先压缩 schema，再按预算逐级缩短）。"""
+    if max_chars is None:
+        try:
+            max_chars = int(os.environ.get("AGX_TOOL_DIRECTIVE_MAX_CHARS", "200000") or "200000")
+        except ValueError:
+            max_chars = 200000
+    # 先尝试完整（但截断超长描述），多级回退保证总大小不超预算。
+    for desc_limit, prop_limit in ((300, 100), (180, 80), (100, 40), (60, 0), (0, 0)):
+        specs: list[dict[str, Any]] = []
+        for t in tools:
+            if not isinstance(t, dict):
+                continue
+            specs.append(
+                {
+                    "name": str(t.get("name") or ""),
+                    "description": _clip_text(t.get("description"), desc_limit),
+                    "parameters": _compact_json_schema(t.get("parameters"), prop_desc_limit=prop_limit),
+                }
+            )
+        encoded = json.dumps(specs, ensure_ascii=False, separators=(",", ":"))
+        if len(encoded) <= max_chars:
+            return encoded
+    # 最后兜底：仅保留名称 + 顶层参数名，仍超预算则继续裁剪名称。
+    tiny: list[dict[str, Any]] = []
+    for t in tools:
+        if not isinstance(t, dict):
+            continue
+        params = t.get("parameters") if isinstance(t.get("parameters"), dict) else {}
+        props = params.get("properties") if isinstance(params.get("properties"), dict) else {}
+        tiny.append({"name": str(t.get("name") or ""), "args": list(props)[:30]})
+    return json.dumps(tiny, ensure_ascii=False, separators=(",", ":"))[:max_chars]
 
 
 def _parse_single_tool_call_json(
@@ -784,6 +867,44 @@ def _flatten_openai_content(content: Any) -> str:
     return str(content)
 
 
+def _fit_prompt_to_budget(full_sys: str, turns: list[tuple[str, str]], prompt: str) -> str:
+    """把过长上下文裁剪到 Gemini 网页端可接受的 prompt 大小内。
+
+    Gemini 网页端对超长 query.text 会返回 BG3 code=3（HTTP 502 invalid argument）。
+    这里保留 System Instruction 与最近的消息，丢弃最早的对话轮次。
+    """
+    try:
+        max_chars = int(os.environ.get("AGX_MAX_UPSTREAM_PROMPT_CHARS", "900000") or "900000")
+    except ValueError:
+        max_chars = 900000
+    if len(prompt) <= max_chars:
+        return prompt
+    sys_text = f"[System Instruction]\n{full_sys}" if full_sys else ""
+    sys_budget = int(max_chars * 0.6)
+    if len(sys_text) > sys_budget:
+        sys_text = sys_text[: max(0, sys_budget - 20)] + "\n...[system truncated]"
+    remaining = max(1000, max_chars - len(sys_text) - 200)
+    kept: list[str] = []
+    for label, content_txt in reversed(turns):
+        block = f"[{label}]\n{content_txt}"
+        if len(block) + 2 <= remaining:
+            kept.append(block)
+            remaining -= len(block) + 2
+        elif not kept:
+            kept.append(block[: max(500, remaining - 50)] + "\n...[truncated]")
+            break
+        else:
+            break
+    kept.reverse()
+    parts: list[str] = []
+    if sys_text:
+        parts.append(sys_text)
+    if len(kept) < len(turns):
+        parts.append("[... earlier conversation omitted ...]")
+    parts.extend(kept)
+    return "\n\n".join(parts)[:max_chars]
+
+
 def compile_openai_chat_to_prompt(
     body: dict[str, Any],
     *,
@@ -895,6 +1016,7 @@ def compile_openai_chat_to_prompt(
             for label, content_txt in turns:
                 blocks.append(f"[{label}]\n{content_txt}")
         prompt = "\n\n".join(blocks)
+    prompt = _fit_prompt_to_budget(full_sys, turns, prompt)
 
     # 解析思考强度与 reasoning_content 开关
     include_reasoning = True
@@ -1160,6 +1282,7 @@ def compile_anthropic_messages_to_prompt(
             for label, txt in turns:
                 blocks.append(f"[{label}]\n{txt}")
         prompt = "\n\n".join(blocks)
+    prompt = _fit_prompt_to_budget(full_sys, turns, prompt)
 
     # Anthropic thinking 仅在客户端显式开启 thinking (enabled / adaptive) 时返回 thinking content block
     include_thinking_block = False
