@@ -1,4 +1,7 @@
 # Credentials & runtime session state (NEVER commit)
+.env
+.env.*
+!.env.example
 cookie.txt
 cookie.txt.*
 !cookie.txt.example

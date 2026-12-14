@@ -25,6 +25,7 @@ BIN_DIR = REPO_ROOT / "bin"
 FIXED_ZIP_DT = (2026, 1, 1, 0, 0, 0)
 MODULES = (
     "__main__.py",
+    "account_store.py",
     "agx_cli.py",
     "chrome_cookie.py",
     "interactive_support.py",
@@ -32,6 +33,7 @@ MODULES = (
     "mcp_relay_agent.py",
     "mcp_server.py",
     "model_bridge.py",
+    "server_gateway.py",
     "tui_app.py",
     "user_config.py",
     "vertex_gateway.py",

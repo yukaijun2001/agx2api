@@ -1,0 +1,23 @@
+services:
+  agx2api:
+    build: .
+    image: agx2api:latest
+    container_name: agx2api
+    ports:
+      - "${AGX_HOST_PORT:-10007}:10007"
+    volumes:
+      - agx-data:/data
+    environment:
+      AGX_HOME: /data
+      AGX_SERVER_HOST: 0.0.0.0
+      AGX_SERVER_PORT: "10007"
+      # 首次启动会自动生成；也可在 .env 或 shell 环境里固定
+      AGX_ADMIN_TOKEN: "${AGX_ADMIN_TOKEN:-}"
+      # 对外展示的 URL（反向代理 / 域名时设置）
+      AGX_PUBLIC_BASE_URL: "${AGX_PUBLIC_BASE_URL:-}"
+      # 每个账号的并发请求数（默认 1，网页端建议 1-2）
+      AGX_ACCOUNT_CONCURRENCY: "${AGX_ACCOUNT_CONCURRENCY:-1}"
+    restart: unless-stopped
+
+volumes:
+  agx-data:

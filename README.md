@@ -17,6 +17,11 @@
 
 ---
 
+> [!NOTE]
+> **Server / Docker edition** — Multi-account Gemini Web API gateway with a visual console, OpenAI / Anthropic / Vertex-compatible endpoints and API keys. Open `http://<host>:10007/` for the console. See [docs/README.server.md](docs/README.server.md). Default port: **10007**.
+
+---
+
 > [!TIP]
 > **1-Click AI Setup** — Copy and paste this prompt into **Antigravity, Claude Code, Cursor, or Codex** to install, login, mount the MCP server, and set up Tailscale HTTPS automatically:
 
