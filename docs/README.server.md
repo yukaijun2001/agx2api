@@ -221,9 +221,11 @@ curl -X POST \
   -d '{"contents":[{"role":"user","parts":[{"text":"你好"}]}]}'
 ```
 
-模型列表：
+模型列表（`/models` 与 `/v1/models` 等价，均返回 OpenAI 风格 `data` 数组）：
 
 ```bash
+curl http://SERVER_IP:10007/models -H "Authorization: Bearer agx_sk_xxx"
+# 或
 curl http://SERVER_IP:10007/v1/models -H "Authorization: Bearer agx_sk_xxx"
 ```
 

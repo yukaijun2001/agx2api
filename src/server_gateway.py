@@ -384,10 +384,16 @@ class AgxServerHandler(vg.VertexGatewayRequestHandler):
         query_params = urllib.parse.parse_qs(parsed.query)
         keys = self._extract_client_api_keys(query_params)
         key_rec = self.server.key_store.verify_any(keys, record_usage=True)
+        try:
+            route = vg.parse_vertex_route(self.path)
+        except Exception:  # noqa: BLE001
+            route = None
+        # 模型列表不依赖账号：即使尚未导入账号，也返回内置兼容模型目录。
+        model_listing = bool(route and route.get("kind") in ("list_models", "get_model"))
         handle = None
         if key_rec is not None:
             handle = self.server.pool.begin(key_rec, timeout=self.server.queue_timeout)
-            if handle is None:
+            if handle is None and not model_listing:
                 self._send_json(
                     503,
                     {
@@ -398,7 +404,8 @@ class AgxServerHandler(vg.VertexGatewayRequestHandler):
                     },
                 )
                 return
-            self.server.pool.bind(handle)
+            if handle is not None:
+                self.server.pool.bind(handle)
         try:
             super()._dispatch(method)
         finally:
