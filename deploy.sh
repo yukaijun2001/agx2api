@@ -254,6 +254,11 @@ elif [ "$KEY_COUNT" != "0" ]; then
 else
   printf '  API Key          : <创建失败，运行 docker compose exec agx2api python3 -m server_gateway key create --name default>\n'
 fi
+if "${COMPOSE[@]}" ps --status running --services 2>/dev/null | grep -qx 'cookie-keeper'; then
+  printf '  Cookie 保活      : 已启动（每 %s 秒巡检）\n' "${KEEPER_INTERVAL_SECONDS:-900}"
+else
+  printf '  Cookie 保活      : 未启动（可运行 docker compose up -d cookie-keeper）\n'
+fi
 printf '\n'
 printf '  导入 Gemini 网页端账号：\n'
 printf '    docker cp cookie.txt agx2api:/tmp/cookie.txt\n'

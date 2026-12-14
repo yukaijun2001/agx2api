@@ -18,7 +18,7 @@
 ---
 
 > [!NOTE]
-> **Server / Docker edition** — Multi-account Gemini Web API gateway with a visual console, OpenAI / Anthropic / Vertex-compatible endpoints and API keys. Open `http://<host>:10007/` for the console. See [docs/README.server.md](docs/README.server.md). Default port: **10007**.
+> **Server / Docker edition** — Multi-account Gemini Web API gateway with a visual console, Chromium-based Cookie keeper, OpenAI / Anthropic / Vertex-compatible endpoints and API keys. Open `http://<host>:10007/` for the console. See [docs/README.server.md](docs/README.server.md). Default port: **10007**.
 
 ---
 

@@ -28,6 +28,7 @@ MODULES = (
     "account_store.py",
     "agx_cli.py",
     "chrome_cookie.py",
+    "cookie_keeper.py",
     "interactive_support.py",
     "mcp_http.py",
     "mcp_relay_agent.py",

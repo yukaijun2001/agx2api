@@ -18,7 +18,7 @@
 ---
 
 > [!NOTE]
-> **服务器 / Docker 多账号版** — 导入多个 Gemini 网页端账号，自带可视化控制台，对外提供 OpenAI / Anthropic / Vertex 兼容 API 与 API Key。打开 `http://<服务器>:10007/` 进入控制台；部署说明见 [README.server.md](README.server.md)，默认端口 **10007**。
+> **服务器 / Docker 多账号版** — 导入多个 Gemini 网页端账号，自带可视化控制台与 Chromium Cookie 保活，对外提供 OpenAI / Anthropic / Vertex 兼容 API 与 API Key。打开 `http://<服务器>:10007/` 进入控制台；部署说明见 [README.server.md](README.server.md)，默认端口 **10007**。
 
 ---
 

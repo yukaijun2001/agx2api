@@ -21,5 +21,22 @@ services:
       AGX_PUBLIC_MODEL_LIST: "${AGX_PUBLIC_MODEL_LIST:-true}"
     restart: unless-stopped
 
+  cookie-keeper:
+    build:
+      context: .
+      dockerfile: Dockerfile.keeper
+    image: agx2api-keeper:latest
+    container_name: agx2api-keeper
+    volumes:
+      - agx-data:/data
+    environment:
+      AGX_HOME: /data
+      KEEPER_INTERVAL_SECONDS: "${KEEPER_INTERVAL_SECONDS:-900}"
+      KEEPER_JITTER_SECONDS: "${KEEPER_JITTER_SECONDS:-90}"
+    depends_on:
+      agx2api:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   agx-data:

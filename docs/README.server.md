@@ -146,6 +146,38 @@ Cookie 失效时：重新从浏览器导出，然后调用 `POST /admin/accounts
 
 ---
 
+## Cookie 保活（cookie-keeper）
+
+`docker compose` 会同时启动 `cookie-keeper` 服务，用真实 Chromium 维持 Gemini 网页端会话：
+
+- 每个账号一个独立的持久化浏览器 profile：`/data/keeper/profiles/<account_id>`
+- 默认每 **15 分钟**（`KEEPER_INTERVAL_SECONDS=900`）打开一次 `gemini.google.com/agent`
+- 让 Google 正常轮换 `__Secure-1PSIDTS` / `__Secure-3PSIDTS`
+- 导出最新 Cookie，写回账号并自动执行 `perform_sync` 刷新 WIZ / XSRF / 模型列表
+
+查看保活日志和状态：
+
+```bash
+docker compose logs -f cookie-keeper
+docker compose exec -T cookie-keeper python3 -m cookie_keeper status
+```
+
+手动执行一轮（调试用）：
+
+```bash
+docker compose exec -T cookie-keeper python3 -m cookie_keeper once
+docker compose exec -T cookie-keeper python3 -m cookie_keeper once --account acc_xxxxxxxx
+```
+
+注意：
+
+- 首次使用必须先通过控制台/CLI 导入一份**有效**的 Gemini Cookie；keeper 只能续期，不能替代 Google 登录和二次验证。
+- 如果日志显示“页面为未登录状态”，说明 Cookie 已失效，请重新从浏览器导出并导入。
+- 默认串行巡检所有启用账号，避免并发打开过多 Chromium；账号很多时可适当调大 `KEEPER_INTERVAL_SECONDS`。
+- 如不需要保活，可执行 `docker compose stop cookie-keeper` 或修改 compose 不启动该服务。
+
+---
+
 ## 3. 创建 API Key
 
 ```bash
