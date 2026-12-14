@@ -453,11 +453,10 @@ class AgxServerHandler(vg.VertexGatewayRequestHandler):
             route = None
         # 模型列表不依赖账号：即使尚未导入账号，也返回内置兼容模型目录。
         model_listing = bool(route and route.get("kind") in ("list_models", "get_model"))
-        # 不少 IDE / 客户端在“拉取模型列表”阶段不会携带 Authorization。
-        # 默认仅对模型列表放行无 Key 请求；聊天等业务端点仍强制 API Key。
+        # 不少 IDE / 客户端在“拉取模型列表”阶段不带 Authorization，或携带了旧 Key。
+        # 默认对模型列表放行（即使 Key 无效/过期）；聊天等业务端点仍强制有效 API Key。
         self._allow_public_model_list = bool(
             model_listing
-            and not keys
             and bool(self.server.server_config.get("public_model_list", True))
         )
         handle = None
