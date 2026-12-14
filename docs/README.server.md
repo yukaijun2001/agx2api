@@ -170,7 +170,10 @@ docker compose exec agx2api python3 -m server_gateway key create \
 ```bash
 docker compose exec agx2api python3 -m server_gateway key list
 docker compose exec agx2api python3 -m server_gateway key revoke key_xxxxxxxx
+docker compose exec agx2api python3 -m server_gateway key reveal key_xxxxxxxx
 ```
+
+控制台 API Keys 页对每个 Key 提供「查看 / 复制」；完整 Key 在创建后仍可从管理面重新查看（需 Admin Token）。旧版本创建的 Key 只保存了哈希，无法恢复明文，可点击「重建可查看」生成同配置的新 Key 并停用旧 Key。
 
 ---
 

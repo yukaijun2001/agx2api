@@ -284,9 +284,9 @@ textarea{min-height:150px;resize:vertical;font-family:var(--mono);font-size:12px
 <!-- 新 Key 展示 -->
 <div class="modal-backdrop" id="newKeyModal">
   <div class="modal">
-    <div class="modal-head"><h3>API Key 已创建</h3></div>
+    <div class="modal-head"><h3 id="newKeyTitle">API Key 已创建</h3></div>
     <div class="modal-body">
-      <div class="hintline" style="margin-bottom:12px;color:#ffe6a3">完整 Key 只显示这一次，请立即复制保存。</div>
+      <div class="hintline" id="newKeyHint" style="margin-bottom:12px;color:#ffe6a3">完整 Key 只显示这一次，请立即复制保存。</div>
       <div class="codebox mono" id="newKeyValue" style="white-space:pre-wrap;word-break:break-all"></div>
     </div>
     <div class="modal-foot">
@@ -466,7 +466,12 @@ function renderKeys() {
         <div class="preview">${esc(k.key_masked || k.preview || '')}</div>
         <div class="stats">绑定账号：${(k.accounts && k.accounts.length) ? esc(k.accounts.join(', ')) : '全部账号'} · 请求 ${k.requests || 0} 次 · 最近 ${fmtTime(k.last_used_at)}</div>
       </div>
-      ${enabled ? `<button class="btn small danger" data-key-revoke="${esc(k.id)}">吊销</button>` : ''}
+      <div class="actions" style="flex-direction:column;align-items:flex-end;gap:6px">
+        ${enabled ? (k.revealable
+          ? `<button class="btn small ghost" data-key-reveal="${esc(k.id)}">查看</button>`
+          : `<button class="btn small ghost" data-key-recreate="${esc(k.id)}" title="旧版本创建的 Key 只保存了哈希，可重建为可查看的新 Key">重建可查看</button>`) : ''}
+        ${enabled ? `<button class="btn small danger" data-key-revoke="${esc(k.id)}">吊销</button>` : ''}
+      </div>
     </div>`;
   }).join('');
 }
@@ -537,6 +542,8 @@ async function submitCreateKey() {
     const data = await api('/admin/keys', { method: 'POST', body: JSON.stringify({ name: $('#keyName').value.trim() || 'default', accounts: checks }) });
     closeModal('createKeyModal');
     $('#keyName').value = '';
+    $('#newKeyTitle').textContent = 'API Key 已创建';
+    $('#newKeyHint').textContent = '完整 Key 只显示这一次，请立即复制保存。';
     $('#newKeyValue').textContent = data.api_key || '';
     openModal('newKeyModal');
     await loadAll();
@@ -544,6 +551,32 @@ async function submitCreateKey() {
     if (e.message !== 'unauthorized') toast('创建失败：' + e.message, true);
   } finally {
     btn.disabled = false; btn.textContent = '创建';
+  }
+}
+
+async function revealKey(id) {
+  try {
+    const data = await api('/admin/keys/' + encodeURIComponent(id) + '/reveal');
+    $('#newKeyTitle').textContent = 'API Key';
+    $('#newKeyHint').textContent = '当前 Key 的完整值，请妥善保管。';
+    $('#newKeyValue').textContent = data.api_key || '';
+    openModal('newKeyModal');
+  } catch (e) {
+    if (e.message !== 'unauthorized') toast(e.message, true);
+  }
+}
+
+async function recreateKey(id) {
+  if (!confirm('旧 Key 无法恢复明文。将创建一个同配置的新 Key，并停用旧 Key，是否继续？')) return;
+  try {
+    const data = await api('/admin/keys/' + encodeURIComponent(id) + '/recreate', { method: 'POST' });
+    $('#newKeyTitle').textContent = 'API Key 已重建';
+    $('#newKeyHint').textContent = '旧 Key 已停用；这是新 Key 的完整值，请立即复制保存。';
+    $('#newKeyValue').textContent = data.api_key || '';
+    openModal('newKeyModal');
+    await loadAll();
+  } catch (e) {
+    if (e.message !== 'unauthorized') toast('重建失败：' + e.message, true);
   }
 }
 
@@ -611,6 +644,10 @@ function bindEvents() {
   document.addEventListener('click', e => {
     const actBtn = e.target.closest('[data-act]');
     if (actBtn) { handleAccountAction(actBtn.dataset.act, actBtn.dataset.id); return; }
+    const revealBtn = e.target.closest('[data-key-reveal]');
+    if (revealBtn) { revealKey(revealBtn.dataset.keyReveal); return; }
+    const recreateBtn = e.target.closest('[data-key-recreate]');
+    if (recreateBtn) { recreateKey(recreateBtn.dataset.keyRecreate); return; }
     const revokeBtn = e.target.closest('[data-key-revoke]');
     if (revokeBtn) revokeKey(revokeBtn.dataset.keyRevoke);
   });

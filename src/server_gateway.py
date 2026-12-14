@@ -182,8 +182,9 @@ class ApiKeyStore:
     def list_public(self) -> list[dict[str, Any]]:
         out = []
         for rec in self.list_records():
-            item = {k: v for k, v in rec.items() if k != "key_sha256"}
+            item = {k: v for k, v in rec.items() if k not in ("key_sha256", "key")}
             item["key_masked"] = rec.get("preview", "")
+            item["revealable"] = bool(rec.get("key"))
             out.append(item)
         return out
 
@@ -199,6 +200,7 @@ class ApiKeyStore:
             "id": "key_" + secrets.token_hex(4),
             "name": (name or "default").strip()[:64],
             "key_sha256": _hash_key(full_key),
+            "key": full_key,
             "preview": _mask_key(full_key),
             "accounts": list(accounts or []),
             "model_allow": list(model_allow or []),
@@ -212,7 +214,62 @@ class ApiKeyStore:
             data = self._load()
             data.setdefault("keys", []).append(rec)
             self._save(data)
-        return {k: v for k, v in rec.items() if k != "key_sha256"} | {"key_masked": rec["preview"]}, full_key
+        return {k: v for k, v in rec.items() if k not in ("key_sha256", "key")} | {
+            "key_masked": rec["preview"],
+            "revealable": True,
+        }, full_key
+
+    def reveal(self, identifier: str) -> str | None:
+        """按 Key ID 或名称返回完整 Key（仅管理端调用）。旧版本创建、未保存明文的 Key 返回 None。"""
+        target = (identifier or "").strip()
+        if not target:
+            return None
+        with self._lock:
+            for rec in self._load().get("keys") or []:
+                if not isinstance(rec, dict):
+                    continue
+                if rec.get("id") == target or rec.get("name") == target:
+                    key = str(rec.get("key") or "").strip()
+                    return key or None
+        return None
+
+    def recreate(self, identifier: str) -> tuple[dict[str, Any], str] | None:
+        """为旧版本创建、无法查看明文的 Key 生成一个同配置的新 Key，并停用旧 Key。"""
+        target = (identifier or "").strip()
+        if not target:
+            return None
+        full_key = _KEY_PREFIX + secrets.token_urlsafe(32)
+        with self._lock:
+            data = self._load()
+            old: dict[str, Any] | None = None
+            for rec in data.get("keys") or []:
+                if isinstance(rec, dict) and (rec.get("id") == target or rec.get("name") == target):
+                    old = rec
+                    break
+            if old is None:
+                return None
+            new_rec = {
+                "id": "key_" + secrets.token_hex(4),
+                "name": str(old.get("name") or "default"),
+                "key_sha256": _hash_key(full_key),
+                "key": full_key,
+                "preview": _mask_key(full_key),
+                "accounts": list(old.get("accounts") or []),
+                "model_allow": list(old.get("model_allow") or []),
+                "enabled": True,
+                "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "last_used_at": "",
+                "requests": 0,
+                "errors": 0,
+            }
+            old["enabled"] = False
+            data.setdefault("keys", []).append(new_rec)
+            self._save(data)
+        public = {k: v for k, v in new_rec.items() if k not in ("key_sha256", "key")} | {
+            "key_masked": new_rec["preview"],
+            "revealable": True,
+        }
+        return public, full_key
 
     def verify_any(self, candidates: list[str], *, record_usage: bool = False) -> dict[str, Any] | None:
         return self.verify(candidates[0] if candidates else "", record_usage=record_usage)
@@ -258,7 +315,10 @@ class ApiKeyStore:
                 if rec.get("id") == target or rec.get("name") == target:
                     rec["enabled"] = False
                     self._save(data)
-                    return {k: v for k, v in rec.items() if k != "key_sha256"} | {"key_masked": rec.get("preview", "")}
+                    return {k: v for k, v in rec.items() if k not in ("key_sha256", "key")} | {
+                        "key_masked": rec.get("preview", ""),
+                        "revealable": bool(rec.get("key")),
+                    }
         return None
 
 
@@ -552,6 +612,33 @@ class AgxServerHandler(vg.VertexGatewayRequestHandler):
                     )
                     self._send_json(201, {"key": rec, "api_key": full_key, "note": "完整 Key 只显示这一次"})
                     return
+            m = re.match(r"^/admin/keys/([^/]+)/reveal$", path)
+            if m and method == "GET":
+                key_id = urllib.parse.unquote(m.group(1))
+                full_key = self.server.key_store.reveal(key_id)
+                if not full_key:
+                    self._send_json(
+                        404,
+                        {
+                            "error": {
+                                "type": "not_revealable",
+                                "message": "该 Key 由旧版本创建，只保存了哈希，无法恢复；请吊销后重新创建。",
+                            }
+                        },
+                    )
+                else:
+                    self._send_json(200, {"id": key_id, "api_key": full_key})
+                return
+            m = re.match(r"^/admin/keys/([^/]+)/recreate$", path)
+            if m and method == "POST":
+                key_id = urllib.parse.unquote(m.group(1))
+                result = self.server.key_store.recreate(key_id)
+                if result is None:
+                    self._send_json(404, {"error": {"type": "not_found", "message": "key not found"}})
+                else:
+                    rec, full_key = result
+                    self._send_json(200, {"key": rec, "api_key": full_key})
+                return
             m = re.match(r"^/admin/keys/([^/]+)$", path)
             if m and method == "DELETE":
                 rec = self.server.key_store.revoke(urllib.parse.unquote(m.group(1)))
@@ -713,6 +800,25 @@ def cmd_key_revoke(args: argparse.Namespace) -> int:
     return 0 if rec else 1
 
 
+def cmd_key_reveal(args: argparse.Namespace) -> int:
+    full_key = ApiKeyStore().reveal(args.key_id)
+    if not full_key:
+        print("该 Key 由旧版本创建，只保存了哈希，无法恢复；请吊销后重新创建。", file=sys.stderr)
+        return 1
+    print(full_key)
+    return 0
+
+
+def cmd_key_recreate(args: argparse.Namespace) -> int:
+    result = ApiKeyStore().recreate(args.key_id)
+    if result is None:
+        print("Key 不存在。", file=sys.stderr)
+        return 1
+    rec, full_key = result
+    print(json.dumps({"key": rec, "api_key": full_key, "note": "旧 Key 已停用，请保存新 Key"}, ensure_ascii=False, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agx2api", description="多账号 Gemini 网页端 API 网关（服务器版）")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -771,6 +877,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_kr = key_sub.add_parser("revoke", help="吊销 API Key")
     p_kr.add_argument("key_id")
     p_kr.set_defaults(func=cmd_key_revoke)
+    p_kv = key_sub.add_parser("reveal", help="查看完整 API Key（旧版本创建的 Key 无法恢复）")
+    p_kv.add_argument("key_id")
+    p_kv.set_defaults(func=cmd_key_reveal)
+    p_kr2 = key_sub.add_parser("recreate", help="重建旧 Key 为可查看的新 Key（旧 Key 自动停用）")
+    p_kr2.add_argument("key_id")
+    p_kr2.set_defaults(func=cmd_key_recreate)
     return parser
 
 
