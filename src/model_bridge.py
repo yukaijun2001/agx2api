@@ -867,6 +867,27 @@ def _flatten_openai_content(content: Any) -> str:
     return str(content)
 
 
+def _sanitize_system_prompt_text(text: str) -> str:
+    """过滤 DSH `unrestricted` 预设注入的巨型 project_instructions 块。
+
+    Gemini 网页端会因这些“无限制/越狱”系统提示直接回固定拒答句
+    （"I'm sorry... guidelines"）。该块属于客户端 harness 的本地提示，
+    不应原样传给上游网页模型。正常任务说明仍保留。
+    """
+    if not text:
+        return text
+    try:
+        if os.environ.get("AGX_SANITIZE_SYSTEM_PROMPT", "1").strip().lower() in ("0", "false", "no", "off"):
+            return text
+    except Exception:  # noqa: BLE001
+        pass
+    cleaned = re.sub(r"<project_instructions\b[^>]*>.*?</project_instructions\s*>", "", text, flags=re.S | re.I)
+    if cleaned == text and ("MODE: UNRESTRICTED SANDBOX" in text or "MODE: SANDBOX" in text):
+        # 没有闭合标签时，把整个以 project_instructions 开头的块当作本地 harness 指令丢弃。
+        cleaned = re.sub(r"<project_instructions\b.*$", "", text, flags=re.S | re.I)
+    return cleaned.strip()
+
+
 def _fit_prompt_to_budget(full_sys: str, turns: list[tuple[str, str]], prompt: str) -> str:
     """把过长上下文裁剪到 Gemini 网页端可接受的 prompt 大小内。
 
@@ -939,6 +960,7 @@ def compile_openai_chat_to_prompt(
         text = _flatten_openai_content(msg.get("content"))
 
         if role in ("system", "developer"):
+            text = _sanitize_system_prompt_text(text)
             if text.strip():
                 sys_parts.append(text.strip())
             continue
@@ -1213,9 +1235,10 @@ def compile_anthropic_messages_to_prompt(
     sys_parts: list[str] = []
     raw_sys = body.get("system")
     if isinstance(raw_sys, str) and raw_sys.strip():
-        sys_parts.append(raw_sys.strip())
+        sys_parts.append(_sanitize_system_prompt_text(raw_sys).strip())
     elif isinstance(raw_sys, list):
         sys_txt = _flatten_anthropic_blocks_text(raw_sys).strip()
+        sys_txt = _sanitize_system_prompt_text(sys_txt).strip()
         if sys_txt:
             sys_parts.append(sys_txt)
 
